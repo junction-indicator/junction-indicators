@@ -1,3 +1,657 @@
-<button id="testBtn">Test</button>
-<script>
-  document.getElementById('testBtn').addEventListener('click', () => alert('JS works'))
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Leighton Buzzard Junction Indicators</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#c85a32" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            iron: { 950: '#18191b', 900: '#26282a', 800: '#34373b', 700: '#4a4e54' },
+            cream: { 50: '#faf8f3', 100: '#f5f2eb', 200: '#e8e2d5' },
+            rust: { 500: '#c85a32', 600: '#a84724' }
+          }
+        }
+      }
+    };
+  </script>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, sans-serif; }
+    .sign-marker {
+      color: #faf8f3;
+      border: 2px solid #26282a;
+      border-radius: 9999px;
+      font-weight: 700;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    }
+    .sign-marker.present { background: #c85a32; }
+    .sign-marker.missing { background: #6b7280; border-style: dashed; }
+    .dark .sign-marker { border-color: #faf8f3; }
+    .leaflet-container { z-index: 1; }
+  </style>
+</head>
+<body class="bg-cream-100 text-iron-900 dark:bg-iron-950 dark:text-cream-100 flex flex-col h-full overflow-hidden">
+
+  <!-- Top Bar -->
+  <header class="bg-iron-900 text-cream-50 px-3 py-2.5 flex items-center justify-between shadow-md z-30 shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
+      <div class="w-8 h-8 rounded-full bg-rust-500 flex items-center justify-center font-bold text-xs shrink-0">JI</div>
+      <div class="truncate">
+        <h1 class="font-bold text-sm leading-tight truncate">Junction Indicators</h1>
+        <p class="text-[11px] text-cream-200/80 leading-tight">Leighton Buzzard</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="themeToggleBtn" title="Toggle light/dark mode" class="p-2 rounded-lg bg-iron-800 hover:bg-iron-700 text-sm">🌓</button>
+      <button id="sharePublicBtn" title="Copy public read-only link" class="p-2 rounded-lg bg-iron-800 hover:bg-iron-700 text-sm">🔗</button>
+      <button id="exportCsvBtn" title="Export CSV" class="px-2.5 py-1.5 rounded-lg bg-iron-800 hover:bg-iron-700 text-xs font-medium">CSV</button>
+      <button id="authBtn" class="px-3 py-1.5 rounded-lg bg-rust-500 hover:bg-rust-600 text-white text-xs font-semibold">Sign in</button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 relative overflow-hidden">
+    <!-- 1. MAP SCREEN -->
+    <section id="mapScreen" class="absolute inset-0 flex flex-col">
+      <div class="px-3 py-2 bg-cream-50 dark:bg-iron-900 border-b border-cream-200 dark:border-iron-800 flex flex-wrap items-center justify-between gap-2 z-20">
+        <div class="flex items-center bg-cream-200 dark:bg-iron-800 p-0.5 rounded-lg text-xs font-semibold">
+          <button data-status="all" class="status-filter-btn px-2.5 py-1 rounded-md bg-iron-900 text-cream-50 dark:bg-cream-50 dark:text-iron-900">All</button>
+          <button data-status="present" class="status-filter-btn px-2.5 py-1 rounded-md flex items-center gap-1">
+            <span class="w-2.5 h-2.5 rounded-full bg-rust-500 inline-block"></span> Present
+          </button>
+          <button data-status="missing" class="status-filter-btn px-2.5 py-1 rounded-md flex items-center gap-1">
+            <span class="w-2.5 h-2.5 rounded-full bg-gray-500 inline-block"></span> Missing
+          </button>
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="mapFilterUser" class="text-xs rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 px-2 py-1 max-w-[140px]">
+            <option value="">All contributors</option>
+          </select>
+          <span id="signCountBadge" class="text-xs font-semibold text-iron-700 dark:text-cream-200">0 signs</span>
+        </div>
+      </div>
+      <div id="mainMap" class="flex-1 w-full"></div>
+    </section>
+
+    <!-- 2. LIST SCREEN -->
+    <section id="listScreen" class="absolute inset-0 hidden flex-col bg-cream-100 dark:bg-iron-950">
+      <div class="p-3 bg-cream-50 dark:bg-iron-900 border-b border-cream-200 dark:border-iron-800 flex flex-wrap gap-2 items-center justify-between">
+        <select id="listSort" class="text-xs rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 px-2 py-1.5">
+          <option value="number_desc">Number (High → Low)</option>
+          <option value="number_asc">Number (Low → High)</option>
+          <option value="date_desc">Date (Newest first)</option>
+          <option value="date_asc">Date (Oldest first)</option>
+        </select>
+        <select id="listFilterStatus" class="text-xs rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 px-2 py-1.5">
+          <option value="all">All statuses</option>
+          <option value="present">Present only</option>
+          <option value="missing">Missing only</option>
+        </select>
+        <select id="listFilterUser" class="text-xs rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 px-2 py-1.5">
+          <option value="">All contributors</option>
+        </select>
+      </div>
+      <div id="listContainer" class="flex-1 overflow-y-auto p-3 space-y-2.5 pb-20"></div>
+    </section>
+
+    <!-- 3. ADD SIGN SCREEN -->
+    <section id="addScreen" class="absolute inset-0 hidden overflow-y-auto bg-cream-100 dark:bg-iron-950 p-4 pb-24">
+      <div class="max-w-lg mx-auto space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-bold">Add Sign</h2>
+          <span id="queueProgress" class="text-xs font-semibold text-rust-500"></span>
+        </div>
+
+        <div id="addSignedOutNotice" class="hidden p-4 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-100 text-sm">
+          Please <strong>Sign in</strong> (top right) before adding a sign.
+        </div>
+
+        <div id="addFormWrapper" class="space-y-4">
+          <div class="bg-cream-50 dark:bg-iron-900 p-4 rounded-xl border border-cream-200 dark:border-iron-800 space-y-2">
+            <label class="block text-xs font-semibold uppercase tracking-wide text-iron-700 dark:text-cream-200">Sign Status</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" id="statusPresentBtn" class="py-2.5 rounded-xl font-semibold text-sm border-2 border-rust-500 bg-rust-500 text-white">● Present</button>
+              <button type="button" id="statusMissingBtn" class="py-2.5 rounded-xl font-semibold text-sm border-2 border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800">○ Missing</button>
+            </div>
+          </div>
+
+          <div class="bg-cream-50 dark:bg-iron-900 p-4 rounded-xl border border-cream-200 dark:border-iron-800 space-y-3">
+            <label class="block w-full text-center py-4 px-3 rounded-xl bg-rust-500 hover:bg-rust-600 text-white font-semibold cursor-pointer active:scale-[0.99]">
+              📷 Choose Photo(s) or Take Photo
+              <input id="photoInput" type="file" accept="image/*" multiple class="hidden" />
+            </label>
+            <details class="text-xs text-iron-700 dark:text-cream-200/80">
+              <summary class="cursor-pointer font-medium">Android tip: Location missing from photos?</summary>
+              <p class="mt-2 leading-relaxed">
+                Choose files directly from your gallery/Files app if possible. If location is missing, paste coordinates below.<br /><br />
+                <strong>For future photos:</strong> Open <em>Camera</em> → <em>Settings</em> → turn on <em>Location tags</em>.
+              </p>
+            </details>
+          </div>
+
+          <div id="activeEntryForm" class="hidden bg-cream-50 dark:bg-iron-900 p-4 rounded-xl border border-cream-200 dark:border-iron-800 space-y-4">
+            <img id="previewImg" class="w-full max-h-64 object-contain rounded-lg bg-iron-900" alt="Sign preview" />
+            <div id="exifStatus" class="text-sm font-medium px-3 py-2 rounded-lg"></div>
+            <div id="duplicateWarning" class="hidden text-sm font-semibold px-3 py-2 rounded-lg bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200"></div>
+
+            <div class="space-y-2">
+              <label class="block text-xs font-semibold uppercase tracking-wide text-iron-700 dark:text-cream-200">
+                Coordinates (paste e.g. "51.9165, -0.6617" or enter separately)
+              </label>
+              <input id="coordPasteInput" type="text" placeholder="Paste from Google Maps: 51.9165, -0.6617"
+                class="w-full px-3 py-2.5 rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 text-sm" />
+              <div class="grid grid-cols-2 gap-2">
+                <input id="latInput" type="number" step="any" placeholder="Latitude"
+                  class="w-full px-3 py-2 rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 text-sm" />
+                <input id="lngInput" type="number" step="any" placeholder="Longitude"
+                  class="w-full px-3 py-2 rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 text-sm" />
+              </div>
+              <div id="addMiniMap" class="w-full h-44 rounded-lg border border-cream-200 dark:border-iron-700"></div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold uppercase tracking-wide text-iron-700 dark:text-cream-200 mb-1">Street / Approximate Address</label>
+              <input id="streetInput" type="text" placeholder="Auto-filled from coordinates..."
+                class="w-full px-3 py-2.5 rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 text-sm" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold uppercase tracking-wide text-iron-700 dark:text-cream-200 mb-1">Description (optional)</label>
+              <textarea id="descInput" rows="2" placeholder="e.g. Mounted above brick plinth, or bracket/screw holes still visible..."
+                class="w-full px-3 py-2.5 rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 text-sm"></textarea>
+            </div>
+
+            <div class="flex gap-2">
+              <button id="skipQueueBtn" class="hidden flex-1 py-3 rounded-xl bg-iron-700 text-white font-semibold text-sm">Skip Photo</button>
+              <button id="submitSignBtn" class="flex-1 py-3 rounded-xl bg-rust-500 hover:bg-rust-600 text-white font-bold text-sm">Save Sign</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Navigation -->
+  <nav id="bottomNav" class="bg-iron-900 text-cream-100 border-t border-iron-800 grid grid-cols-3 h-16 shrink-0 z-30">
+    <button data-tab="map" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-rust-500 font-semibold">
+      <span class="text-xl">🗺️</span>
+      <span class="text-xs">Map</span>
+    </button>
+    <button data-tab="add" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-cream-200/80">
+      <span class="text-xl">➕</span>
+      <span class="text-xs">Add</span>
+    </button>
+    <button data-tab="list" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-cream-200/80">
+      <span class="text-xl">📋</span>
+      <span class="text-xs">List</span>
+    </button>
+  </nav>
+
+  <!-- Detail / Edit Modal -->
+  <div id="detailModal" class="hidden fixed inset-0 bg-black/70 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-cream-50 dark:bg-iron-900 w-full max-w-lg max-h-[92vh] rounded-t-2xl sm:rounded-2xl overflow-y-auto shadow-xl">
+      <div class="sticky top-0 bg-iron-900 text-cream-50 px-4 py-3 flex items-center justify-between z-10">
+        <h3 id="detailTitle" class="font-bold">Sign #</h3>
+        <button id="closeDetailBtn" class="text-xl px-2">✕</button>
+      </div>
+      <div id="detailBody" class="p-4 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+    <div class="bg-cream-50 dark:bg-iron-900 w-full max-w-sm rounded-2xl p-5 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-lg">Sign in</h3>
+        <button id="closeAuthBtn" class="text-xl px-2">✕</button>
+      </div>
+      <p class="text-xs text-iron-700 dark:text-cream-200/80">Invite-only access. Sign in with your invited email link or Google account.</p>
+      <input id="authEmailInput" type="email" placeholder="you@example.com"
+        class="w-full px-3 py-2.5 rounded-lg border border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800 text-sm" />
+      <button id="sendMagicLinkBtn" class="w-full py-2.5 rounded-xl bg-rust-500 hover:bg-rust-600 text-white font-semibold text-sm">Send Email Sign-In Link</button>
+      <button id="googleSignInBtn" class="w-full py-2.5 rounded-xl bg-iron-800 hover:bg-iron-700 text-white font-semibold text-sm">Continue with Google</button>
+      <p id="authMsg" class="text-xs text-center font-medium"></p>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+    import exifr from 'https://esm.sh/exifr@7.1.3';
+
+    const SUPABASE_URL = 'https://xgjhlhhdvrcxnbikigjm.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_sl6nFt6ELjrpmPAGTqS9QQ_JxC4UIUU';
+    const OWNER_EMAIL = 'wxe916@gmail.com';
+    const LB_CENTER = [51.9165, -0.6617];
+    const CLEAN_REDIRECT = `${window.location.origin}${window.location.pathname}`;
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    let currentUser = null;
+    let signs = [];
+    let mapInstance, addMiniMap, addMiniMarker;
+    let markersLayer = L.layerGroup();
+    let lastNominatimCall = 0;
+    let photoQueue = [];
+    let currentLocationSource = 'manual';
+    let currentStatus = 'present';
+    let mapStatusFilter = 'all';
+    let currentResizedBlob = null;
+    const isPublicReadOnly = new URLSearchParams(window.location.search).get('view') === 'public';
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    if (localStorage.getItem('theme') === 'dark' || (!localStorage.getItem('theme') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.documentElement.classList.add('dark');
+    }
+    document.getElementById('themeToggleBtn').onclick = () => {
+      document.documentElement.classList.toggle('dark');
+      localStorage.setItem('theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+    };
+
+    if (isPublicReadOnly) {
+      document.querySelector('[data-tab="add"]').classList.add('hidden');
+      document.getElementById('bottomNav').classList.replace('grid-cols-3', 'grid-cols-2');
+      document.getElementById('authBtn').classList.add('hidden');
+    }
+
+    document.getElementById('sharePublicBtn').onclick = () => {
+      const url = `${CLEAN_REDIRECT}?view=public`;
+      navigator.clipboard.writeText(url).then(() => alert('Public read-only map link copied!'));
+    };
+
+    document.getElementById('exportCsvBtn').onclick = () => {
+      const headers = ['sign_number', 'status', 'latitude', 'longitude', 'street_address', 'description', 'logged_by_name', 'created_at'];
+      const rows = signs.map(s => headers.map(h => JSON.stringify(s[h] ?? '')).join(','));
+      const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'leighton-buzzard-junction-indicators.csv';
+      a.click();
+    };
+
+    const statusPresentBtn = document.getElementById('statusPresentBtn');
+    const statusMissingBtn = document.getElementById('statusMissingBtn');
+    function setAddStatus(status) {
+      currentStatus = status;
+      if (status === 'present') {
+        statusPresentBtn.className = 'py-2.5 rounded-xl font-semibold text-sm border-2 border-rust-500 bg-rust-500 text-white';
+        statusMissingBtn.className = 'py-2.5 rounded-xl font-semibold text-sm border-2 border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800';
+      } else {
+        statusMissingBtn.className = 'py-2.5 rounded-xl font-semibold text-sm border-2 border-gray-500 bg-gray-600 text-white';
+        statusPresentBtn.className = 'py-2.5 rounded-xl font-semibold text-sm border-2 border-cream-200 dark:border-iron-700 bg-white dark:bg-iron-800';
+      }
+    }
+    statusPresentBtn.onclick = () => setAddStatus('present');
+    statusMissingBtn.onclick = () => setAddStatus('missing');
+
+    document.querySelectorAll('.status-filter-btn').forEach(btn => {
+      btn.onclick = () => {
+        mapStatusFilter = btn.dataset.status;
+        document.querySelectorAll('.status-filter-btn').forEach(b => {
+          b.classList.remove('bg-iron-900', 'text-cream-50', 'dark:bg-cream-50', 'dark:text-iron-900');
+        });
+        btn.classList.add('bg-iron-900', 'text-cream-50', 'dark:bg-cream-50', 'dark:text-iron-900');
+        renderMap();
+      };
+    });
+
+    mapInstance = L.map('mainMap').setView(LB_CENTER, 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(mapInstance);
+    markersLayer.addTo(mapInstance);
+
+    function ensureAddMiniMap(lat = LB_CENTER[0], lng = LB_CENTER[1]) {
+      setTimeout(() => {
+        if (!addMiniMap) {
+          addMiniMap = L.map('addMiniMap').setView([lat, lng], 17);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(addMiniMap);
+        }
+        addMiniMap.setView([lat, lng], 17);
+        if (addMiniMarker) addMiniMarker.setLatLng([lat, lng]);
+        else addMiniMarker = L.marker([lat, lng]).addTo(addMiniMap);
+        addMiniMap.invalidateSize();
+      }, 100);
+    }
+
+    const screens = {
+      map: document.getElementById('mapScreen'),
+      add: document.getElementById('addScreen'),
+      list: document.getElementById('listScreen')
+    };
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.onclick = () => {
+        const tab = btn.dataset.tab;
+        Object.values(screens).forEach(s => s.classList.add('hidden'));
+        screens[tab].classList.remove('hidden');
+        document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('text-rust-500', 'font-semibold'));
+        btn.classList.add('text-rust-500', 'font-semibold');
+        if (tab === 'map') setTimeout(() => mapInstance.invalidateSize(), 100);
+      };
+    });
+
+    const authModal = document.getElementById('authModal');
+    const authBtn = document.getElementById('authBtn');
+    authBtn.onclick = async () => {
+      if (currentUser) {
+        if (confirm(`Signed in as ${currentUser.email}. Sign out?`)) await supabase.auth.signOut();
+      } else {
+        authModal.classList.remove('hidden');
+      }
+    };
+    document.getElementById('closeAuthBtn').onclick = () => authModal.classList.add('hidden');
+    document.getElementById('sendMagicLinkBtn').onclick = async () => {
+      const email = document.getElementById('authEmailInput').value.trim();
+      if (!email) return;
+      const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: CLEAN_REDIRECT } });
+      document.getElementById('authMsg').textContent = error ? error.message : 'Check your email for the sign-in link!';
+    };
+    document.getElementById('googleSignInBtn').onclick = async () => {
+      await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: CLEAN_REDIRECT } });
+    };
+    supabase.auth.onAuthStateChange((_event, session) => {
+      currentUser = session?.user ?? null;
+      authBtn.textContent = currentUser ? 'Sign out' : 'Sign in';
+      document.getElementById('addSignedOutNotice').classList.toggle('hidden', !!currentUser);
+      document.getElementById('addFormWrapper').classList.toggle('hidden', !currentUser);
+      if (currentUser) authModal.classList.add('hidden');
+    });
+
+    async function loadSigns() {
+      const { data, error } = await supabase.from('signs').select('*').order('sign_number', { ascending: false });
+      if (error) { console.error(error); return; }
+      signs = data || [];
+      const names = [...new Set(signs.map(s => s.logged_by_name).filter(Boolean))].sort();
+      ['mapFilterUser', 'listFilterUser'].forEach(id => {
+        const el = document.getElementById(id);
+        const cur = el.value;
+        el.innerHTML = '<option value="">All contributors</option>' + names.map(n => `<option value="${n}">${n}</option>`).join('');
+        el.value = cur;
+      });
+      renderMap();
+      renderList();
+    }
+
+    function renderMap() {
+      markersLayer.clearLayers();
+      const filterUser = document.getElementById('mapFilterUser').value;
+      let visible = filterUser ? signs.filter(s => s.logged_by_name === filterUser) : signs;
+      if (mapStatusFilter !== 'all') visible = visible.filter(s => s.status === mapStatusFilter);
+
+      document.getElementById('signCountBadge').textContent = `${visible.length} sign${visible.length === 1 ? '' : 's'}`;
+      visible.forEach(s => {
+        const icon = L.divIcon({
+          className: `sign-marker ${s.status}`,
+          html: `${s.sign_number}`,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+        L.marker([s.latitude, s.longitude], { icon }).on('click', () => openDetail(s)).addTo(markersLayer);
+      });
+    }
+
+    function renderList() {
+      const sortVal = document.getElementById('listSort').value;
+      const filterUser = document.getElementById('listFilterUser').value;
+      const filterStatus = document.getElementById('listFilterStatus').value;
+      let items = filterUser ? signs.filter(s => s.logged_by_name === filterUser) : [...signs];
+      if (filterStatus !== 'all') items = items.filter(s => s.status === filterStatus);
+
+      items.sort((a, b) => {
+        if (sortVal === 'number_asc') return a.sign_number - b.sign_number;
+        if (sortVal === 'number_desc') return b.sign_number - a.sign_number;
+        if (sortVal === 'date_asc') return new Date(a.created_at) - new Date(b.created_at);
+        return new Date(b.created_at) - new Date(a.created_at);
+      });
+
+      const container = document.getElementById('listContainer');
+      if (!items.length) {
+        container.innerHTML = '<p class="text-center text-sm text-iron-700 dark:text-cream-200/70 py-10">No signs found.</p>';
+        return;
+      }
+      container.innerHTML = items.map(s => `
+        <div data-id="${s.id}" class="list-item flex gap-3 p-2.5 rounded-xl bg-cream-50 dark:bg-iron-900 border border-cream-200 dark:border-iron-800 cursor-pointer active:scale-[0.99]">
+          <img src="${s.photo_url}" class="w-16 h-16 object-cover rounded-lg shrink-0 bg-iron-800" loading="lazy" />
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="font-bold text-rust-500">#${s.sign_number}</span>
+                <span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded ${s.status === 'present' ? 'bg-rust-500/15 text-rust-600 dark:text-rust-500' : 'bg-gray-500/20 text-gray-600 dark:text-gray-300'}">${s.status}</span>
+              </div>
+              <span class="text-[11px] text-iron-700 dark:text-cream-200/70">${new Date(s.created_at).toLocaleDateString()}</span>
+            </div>
+            <p class="text-sm font-medium truncate">${s.street_address || 'Unknown street'}</p>
+            <p class="text-xs text-iron-700 dark:text-cream-200/70 truncate">By ${s.logged_by_name}</p>
+          </div>
+        </div>
+      `).join('');
+
+      container.querySelectorAll('.list-item').forEach(el => {
+        el.onclick = () => openDetail(signs.find(s => String(s.id) === el.dataset.id));
+      });
+    }
+
+    document.getElementById('mapFilterUser').onchange = renderMap;
+    document.getElementById('listSort').onchange = renderList;
+    document.getElementById('listFilterStatus').onchange = renderList;
+    document.getElementById('listFilterUser').onchange = renderList;
+
+    const detailModal = document.getElementById('detailModal');
+    document.getElementById('closeDetailBtn').onclick = () => detailModal.classList.add('hidden');
+    function openDetail(s) {
+      if (!s) return;
+      document.getElementById('detailTitle').textContent = `Sign #${s.sign_number}`;
+      const canDelete = currentUser && (currentUser.email === OWNER_EMAIL || currentUser.id === s.user_id);
+      document.getElementById('detailBody').innerHTML = `
+        <img src="${s.photo_url}" class="w-full max-h-72 object-contain rounded-xl bg-iron-900" />
+        <div class="text-sm space-y-1">
+          <p><strong>Status:</strong> ${s.status}</p>
+          <p><strong>Street:</strong> ${s.street_address || 'Unknown'}</p>
+          <p><strong>Coords:</strong> ${s.latitude}, ${s.longitude}</p>
+          <p><strong>Logged by:</strong> ${s.logged_by_name}</p>
+          ${s.description ? `<p><strong>Notes:</strong> ${s.description}</p>` : ''}
+        </div>
+        ${canDelete ? `<button id="deleteSignBtn" class="w-full py-2.5 rounded-xl bg-red-600 text-white font-semibold text-sm">Delete Sign</button>` : ''}
+      `;
+      detailModal.classList.remove('hidden');
+      const delBtn = document.getElementById('deleteSignBtn');
+      if (delBtn) {
+        delBtn.onclick = async () => {
+          if (!confirm(`Delete Sign #${s.sign_number}?`)) return;
+          const { error } = await supabase.from('signs').delete().eq('id', s.id);
+          if (error) return alert(error.message);
+          detailModal.classList.add('hidden');
+          await loadSigns();
+        };
+      }
+    }
+
+    function distanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function checkDuplicate(lat, lng) {
+      const warn = document.getElementById('duplicateWarning');
+      const close = signs.find(s => distanceMeters(lat, lng, s.latitude, s.longitude) <= 10);
+      if (close) {
+        warn.textContent = `⚠️ Warning: Sign #${close.sign_number} (${close.status}) is within 10 metres of this pin.`;
+        warn.classList.remove('hidden');
+      } else {
+        warn.classList.add('hidden');
+      }
+    }
+
+    async function reverseGeocode(lat, lng) {
+      const wait = Math.max(0, 1100 - (Date.now() - lastNominatimCall));
+      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+      lastNominatimCall = Date.now();
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+        const data = await res.json();
+        const addr = data.address || {};
+        return [addr.house_number, addr.road].filter(Boolean).join(' ') || data.display_name?.split(',')[0] || '';
+      } catch { return ''; }
+    }
+
+    async function resizeImage(file, maxEdge = 1600) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          let { width, height } = img;
+          if (width > maxEdge || height > maxEdge) {
+            if (width >= height) { height = Math.round((height * maxEdge) / width); width = maxEdge; }
+            else { width = Math.round((width * maxEdge) / height); height = maxEdge; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+          canvas.toBlob(blob => resolve(blob), 'image/jpeg', 0.85);
+        };
+        img.src = URL.createObjectURL(file);
+      });
+    }
+
+    document.getElementById('photoInput').onchange = (e) => {
+      photoQueue = Array.from(e.target.files || []);
+      if (photoQueue.length) processNextPhoto();
+    };
+    document.getElementById('skipQueueBtn').onclick = () => {
+      photoQueue.shift();
+      if (photoQueue.length) processNextPhoto();
+      else resetAddForm();
+    };
+
+    async function processNextPhoto() {
+      const file = photoQueue[0];
+      if (!file) return resetAddForm();
+
+      document.getElementById('activeEntryForm').classList.remove('hidden');
+      document.getElementById('queueProgress').textContent = photoQueue.length > 1 ? `Photo 1 of ${photoQueue.length} remaining` : '';
+      document.getElementById('skipQueueBtn').classList.toggle('hidden', photoQueue.length <= 1);
+      document.getElementById('previewImg').src = URL.createObjectURL(file);
+      document.getElementById('coordPasteInput').value = '';
+      document.getElementById('streetInput').value = '';
+      document.getElementById('descInput').value = '';
+      document.getElementById('duplicateWarning').classList.add('hidden');
+
+      let gps = null;
+      try { gps = await exifr.gps(file); } catch {}
+      currentResizedBlob = await resizeImage(file, 1600);
+
+      const statusEl = document.getElementById('exifStatus');
+      if (gps && typeof gps.latitude === 'number' && typeof gps.longitude === 'number') {
+        currentLocationSource = 'exif';
+        statusEl.className = 'text-sm font-medium px-3 py-2 rounded-lg bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200';
+        statusEl.textContent = '✓ Location found in photo!';
+        document.getElementById('latInput').value = gps.latitude.toFixed(6);
+        document.getElementById('lngInput').value = gps.longitude.toFixed(6);
+        ensureAddMiniMap(gps.latitude, gps.longitude);
+        checkDuplicate(gps.latitude, gps.longitude);
+        document.getElementById('streetInput').value = await reverseGeocode(gps.latitude, gps.longitude);
+      } else {
+        currentLocationSource = 'manual';
+        statusEl.className = 'text-sm font-medium px-3 py-2 rounded-lg bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200';
+        statusEl.textContent = 'No location data in this photo. Please paste or enter coordinates below.';
+        document.getElementById('latInput').value = '';
+        document.getElementById('lngInput').value = '';
+        ensureAddMiniMap();
+      }
+    }
+
+    function resetAddForm() {
+      document.getElementById('activeEntryForm').classList.add('hidden');
+      document.getElementById('photoInput').value = '';
+      document.getElementById('queueProgress').textContent = '';
+      setAddStatus('present');
+      photoQueue = [];
+    }
+
+    async function applyManualCoords(lat, lng) {
+      if (isNaN(lat) || isNaN(lng)) return;
+      currentLocationSource = 'manual';
+      document.getElementById('latInput').value = lat.toFixed(6);
+      document.getElementById('lngInput').value = lng.toFixed(6);
+      ensureAddMiniMap(lat, lng);
+      checkDuplicate(lat, lng);
+      document.getElementById('streetInput').value = await reverseGeocode(lat, lng);
+    }
+
+    document.getElementById('coordPasteInput').oninput = (e) => {
+      const m = e.target.value.match(/(-?\d+\.\d+)\s*[,\s]\s*(-?\d+\.\d+)/);
+      if (m) applyManualCoords(parseFloat(m[1]), parseFloat(m[2]));
+    };
+    ['latInput', 'lngInput'].forEach(id => {
+      document.getElementById(id).onchange = () => {
+        const lat = parseFloat(document.getElementById('latInput').value);
+        const lng = parseFloat(document.getElementById('lngInput').value);
+        if (!isNaN(lat) && !isNaN(lng)) applyManualCoords(lat, lng);
+      };
+    });
+
+    document.getElementById('submitSignBtn').onclick = async () => {
+      if (!currentUser || !currentResizedBlob) return;
+      const lat = parseFloat(document.getElementById('latInput').value);
+      const lng = parseFloat(document.getElementById('lngInput').value);
+      if (isNaN(lat) || isNaN(lng)) return alert('Please enter valid latitude and longitude coordinates.');
+
+      const btn = document.getElementById('submitSignBtn');
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+
+      try {
+        const fileName = `${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`;
+        const { error: upErr } = await supabase.storage.from('sign-photos').upload(fileName, currentResizedBlob, { contentType: 'image/jpeg' });
+        if (upErr) throw upErr;
+
+        const { data: pubData } = supabase.storage.from('sign-photos').getPublicUrl(fileName);
+        const name = currentUser.user_metadata?.full_name || currentUser.email.split('@')[0];
+
+        const { error: insErr } = await supabase.from('signs').insert({
+          status: currentStatus,
+          photo_url: pubData.publicUrl,
+          latitude: lat,
+          longitude: lng,
+          location_source: currentLocationSource,
+          street_address: document.getElementById('streetInput').value.trim() || null,
+          description: document.getElementById('descInput').value.trim() || null,
+          logged_by_name: name,
+          user_id: currentUser.id
+        });
+        if (insErr) throw insErr;
+
+        await loadSigns();
+        photoQueue.shift();
+        if (photoQueue.length) processNextPhoto();
+        else resetAddForm();
+      } catch (err) {
+        alert(err.message || 'Failed to save sign.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Save Sign';
+      }
+    };
+
+    loadSigns();
+  </script>
+</body>
+</html>
